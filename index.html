@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>貪食蛇遊戲</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        html, body {
+            height: 100%;
+            overflow: hidden; /* 防止捲動 */
+        }
+        body {
+            background-color: #1a202c;
+            color: #e2e8f0;
+            font-family: 'Inter', sans-serif, 'Noto Sans TC', sans-serif;
+        }
+        canvas {
+            background-color: #2d3748;
+            border-radius: 0.5rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            cursor: pointer;
+        }
+        .btn {
+            transition: all 0.3s ease;
+        }
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+        }
+        .modal {
+            display: none; /* 預設隱藏 */
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            overflow: auto;
+            background-color: rgba(0,0,0,0.6);
+            align-items: center;
+            justify-content: center;
+        }
+        .modal-content {
+            animation: slide-down 0.5s ease-out;
+        }
+        @keyframes slide-down {
+            from {
+                transform: translateY(-50px);
+                opacity: 0;
+            }
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+        /* 新增：用於偽全螢幕模式的樣式 */
+        .fullscreen-mode {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 50;
+            padding: 1rem;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center p-4">
+
+    <div class="w-full max-w-4xl text-center mb-4">
+        <h1 class="text-3xl md:text-4xl font-bold text-white mb-2">貪食蛇遊戲</h1>
+        <p class="text-sm md:text-lg text-gray-400">控制方向，吃到不同水果：🍎(+1), 🍓(+2), 🍇(+3), ⭐(+5)</p>
+    </div>
+
+    <div id="game-container" class="bg-gray-800 p-2 md:p-4 rounded-lg shadow-2xl w-full flex-grow flex flex-col items-center justify-center">
+        <div class="flex justify-between items-center mb-4 text-white w-full max-w-xl">
+            <h2 class="text-lg md:text-xl">分數: <span id="score" class="font-bold">0</span></h2>
+            <h2 class="text-lg md:text-xl">等級: <span id="level" class="font-bold">1</span></h2>
+            <h2 class="text-lg md:text-xl">最高分: <span id="highScore" class="font-bold">0</span></h2>
+            <button id="fullscreenButton" class="btn bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg text-sm">
+                全螢幕
+            </button>
+        </div>
+        <canvas id="gameCanvas"></canvas>
+    </div>
+    
+    <div id="start-button-container" class="absolute top-1/2 left-1/2 -translate-x-1-2 -translate-y-1-2 z-10">
+        <button id="startButton" class="btn bg-green-500 hover:bg-green-600 text-white font-bold py-4 px-10 rounded-lg text-2xl shadow-lg">
+            開始遊戲
+        </button>
+    </div>
+
+    <!-- 遊戲結束 Modal -->
+    <div id="gameOverModal" class="modal">
+        <div class="modal-content bg-gray-700 p-8 rounded-lg shadow-xl text-center">
+            <h2 id="gameOverTitle" class="text-3xl font-bold text-white mb-4">遊戲結束！</h2>
+            <p id="finalScore" class="text-xl text-gray-300 mb-6"></p>
+            <button id="restartButton" class="btn bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-8 rounded-lg text-xl shadow-lg">
+                重新開始
+            </button>
+        </div>
+    </div>
+
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const highScoreElement = document.getElementById('highScore');
+        const levelElement = document.getElementById('level'); 
+        const startButton = document.getElementById('startButton');
+        const restartButton = document.getElementById('restartButton');
+        const gameOverModal = document.getElementById('gameOverModal');
+        const finalScoreElement = document.getElementById('finalScore');
+        const startButtonContainer = document.getElementById('start-button-container');
+        const gameContainer = document.getElementById('game-container');
+        const fullscreenButton = document.getElementById('fullscreenButton');
+
+        const gridSize = 30; // 從 20 增加到 30
+        let tileCount;
+
+        let snake, food, score, highScore, direction, changingDirection, gameInterval, isGameOver, level, gameSpeed;
+        const initialSpeed = 120;
+        const speedIncrement = 10;
+        const pointsPerLevel = 10;
+        
+        // 修改：定義水果類型及其機率
+        const fruitTypes = [
+            { emoji: '🍎', points: 1, probability: 0.70 }, // 70%
+            { emoji: '🍓', points: 2, probability: 0.15 }, // 15%
+            { emoji: '🍇', points: 3, probability: 0.10 }, // 10%
+            { emoji: '⭐', points: 5, probability: 0.05 }  // 5%
+        ];
+
+        highScore = localStorage.getItem('snakeHighScore') || 0;
+        highScoreElement.textContent = highScore;
+        
+        function resizeCanvas() {
+            const containerWidth = gameContainer.clientWidth - 32; // 減去 padding
+            const containerHeight = gameContainer.clientHeight - 120; // 減去頂部資訊欄的高度
+            const size = Math.min(containerWidth, containerHeight);
+            
+            tileCount = Math.floor(size / gridSize);
+            canvas.width = tileCount * gridSize;
+            canvas.height = tileCount * gridSize;
+
+            // 如果遊戲正在進行，重繪畫面
+            if (snake) {
+                draw();
+            }
+        }
+
+        function initializeGame() {
+            const startX = Math.floor(tileCount / 2);
+            const startY = Math.floor(tileCount / 2);
+            snake = [
+                { x: startX, y: startY },
+                { x: startX - 1, y: startY },
+                { x: startX - 2, y: startY }
+            ];
+            food = {};
+            score = 0;
+            level = 1;
+            gameSpeed = initialSpeed;
+            direction = 'RIGHT';
+            changingDirection = false;
+            isGameOver = false;
+
+            scoreElement.textContent = score;
+            levelElement.textContent = level;
+            generateFood();
+            hideGameOverModal();
+            startButtonContainer.style.display = 'none';
+        }
+        
+        function gameLoop() {
+            if (isGameOver) return;
+            
+            changingDirection = false;
+            
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            moveSnake();
+            draw();
+
+            if (checkCollision()) {
+                endGame();
+            }
+        }
+
+        function draw() {
+            drawSnake();
+            drawFood();
+        }
+
+        function drawSnake() {
+            snake.forEach((part, index) => {
+                ctx.fillStyle = index === 0 ? '#48bb78' : '#38a169';
+                ctx.strokeStyle = '#2d3748';
+                ctx.fillRect(part.x * gridSize, part.y * gridSize, gridSize, gridSize);
+                ctx.strokeRect(part.x * gridSize, part.y * gridSize, gridSize, gridSize);
+            });
+        }
+
+        // 修改：繪製食物的 emoji
+        function drawFood() {
+            ctx.font = `${gridSize}px sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const centerX = food.x * gridSize + gridSize / 2;
+            const centerY = food.y * gridSize + gridSize / 2;
+            ctx.fillText(food.emoji, centerX, centerY);
+        }
+
+        // 修改：根據食物類型加分
+        function moveSnake() {
+            const head = { x: snake[0].x, y: snake[0].y };
+            switch (direction) {
+                case 'UP': head.y--; break;
+                case 'DOWN': head.y++; break;
+                case 'LEFT': head.x--; break;
+                case 'RIGHT': head.x++; break;
+            }
+            snake.unshift(head);
+
+            if (head.x === food.x && head.y === food.y) {
+                // 使用食物的點數加分
+                score += food.points;
+                scoreElement.textContent = score;
+
+                // 檢查是否升級
+                const newLevel = Math.floor(score / pointsPerLevel) + 1;
+                if (newLevel > level) {
+                    level = newLevel;
+                    levelElement.textContent = level;
+                    gameSpeed = Math.max(40, initialSpeed - (level - 1) * speedIncrement);
+                    updateGameSpeed();
+                }
+
+                generateFood();
+            } else {
+                snake.pop();
+            }
+        }
+
+        function updateGameSpeed() {
+            clearInterval(gameInterval);
+            gameInterval = setInterval(gameLoop, gameSpeed);
+        }
+
+        function checkCollision() {
+            const head = snake[0];
+            if (head.x < 0 || head.x >= tileCount || head.y < 0 || head.y >= tileCount) {
+                return true; // 只檢查牆壁碰撞
+            }
+            // 移除了身體碰撞的檢查
+            return false;
+        }
+
+        // 修改：隨機產生不同類型的食物
+        function generateFood() {
+            let newFoodPosition = {};
+            do {
+                newFoodPosition.x = Math.floor(Math.random() * tileCount);
+                newFoodPosition.y = Math.floor(Math.random() * tileCount);
+            } while (isFoodOnSnake(newFoodPosition));
+            
+            // 根據機率選擇水果
+            const rand = Math.random();
+            let cumulativeProb = 0;
+            for (const fruit of fruitTypes) {
+                cumulativeProb += fruit.probability;
+                if (rand <= cumulativeProb) {
+                    newFoodPosition.emoji = fruit.emoji;
+                    newFoodPosition.points = fruit.points;
+                    break;
+                }
+            }
+            
+            food = newFoodPosition;
+        }
+
+        function isFoodOnSnake(position) {
+            return snake.some(part => part.x === position.x && part.y === position.y);
+        }
+        
+        function changeDirection(event) {
+            if (changingDirection) return;
+            
+            const keyPressed = event.key;
+            const goingUp = direction === 'UP';
+            const goingDown = direction === 'DOWN';
+            const goingLeft = direction === 'LEFT';
+            const goingRight = direction === 'RIGHT';
+
+            if ((keyPressed === 'ArrowUp' || keyPressed.toLowerCase() === 'w') && !goingDown) {
+                direction = 'UP';
+            } else if ((keyPressed === 'ArrowDown' || keyPressed.toLowerCase() === 's') && !goingUp) {
+                direction = 'DOWN';
+            } else if ((keyPressed === 'ArrowLeft' || keyPressed.toLowerCase() === 'a') && !goingRight) {
+                direction = 'LEFT';
+            } else if ((keyPressed === 'ArrowRight' || keyPressed.toLowerCase() === 'd') && !goingLeft) {
+                direction = 'RIGHT';
+            }
+            changingDirection = true;
+        }
+        
+        function handleMouseControl(event) {
+            if (changingDirection || !snake || snake.length === 0) return;
+
+            const canvasRect = canvas.getBoundingClientRect();
+            const mouseX = event.clientX - canvasRect.left;
+            const mouseY = event.clientY - canvasRect.top;
+
+            const headX = snake[0].x * gridSize + gridSize / 2;
+            const headY = snake[0].y * gridSize + gridSize / 2;
+
+            const dx = mouseX - headX;
+            const dy = mouseY - headY;
+
+            const goingUp = direction === 'UP';
+            const goingDown = direction === 'DOWN';
+            const goingLeft = direction === 'LEFT';
+            const goingRight = direction === 'RIGHT';
+
+            if (Math.abs(dx) > Math.abs(dy)) {
+                if (dx > 0 && !goingLeft) direction = 'RIGHT';
+                else if (dx < 0 && !goingRight) direction = 'LEFT';
+            } else {
+                if (dy > 0 && !goingUp) direction = 'DOWN';
+                else if (dy < 0 && !goingDown) direction = 'UP';
+            }
+            changingDirection = true;
+        }
+
+        function startGame() {
+            initializeGame();
+            if (gameInterval) clearInterval(gameInterval);
+            gameInterval = setInterval(gameLoop, gameSpeed);
+        }
+
+        function endGame() {
+            isGameOver = true;
+            clearInterval(gameInterval);
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('snakeHighScore', highScore);
+                highScoreElement.textContent = highScore;
+            }
+            showGameOverModal();
+        }
+
+        function showGameOverModal() {
+            finalScoreElement.textContent = `你的分數: ${score} | 等級: ${level}`;
+            gameOverModal.style.display = 'flex';
+        }
+        
+        function hideGameOverModal() {
+            gameOverModal.style.display = 'none';
+        }
+        
+        // 修改：切換偽全螢幕模式
+        function toggleFullScreen() {
+            gameContainer.classList.toggle('fullscreen-mode');
+            
+            // 短暫延遲後再調整畫布大小，以確保 DOM 更新完成
+            setTimeout(() => {
+                resizeCanvas();
+            }, 10); 
+
+            if (gameContainer.classList.contains('fullscreen-mode')) {
+                fullscreenButton.textContent = '結束全螢幕';
+            } else {
+                fullscreenButton.textContent = '全螢幕';
+            }
+        }
+        
+        window.addEventListener('resize', resizeCanvas);
+        document.addEventListener('keydown', changeDirection);
+        canvas.addEventListener('mousemove', handleMouseControl);
+        startButton.addEventListener('click', startGame);
+        restartButton.addEventListener('click', () => {
+             hideGameOverModal();
+             startGame();
+        });
+        fullscreenButton.addEventListener('click', toggleFullScreen);
+
+        // Initial setup
+        resizeCanvas();
+
+    </script>
+</body>
+</html>
+
+
